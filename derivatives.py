@@ -60,24 +60,109 @@ def dexp(s):
 # 2. TOP-LEVEL OPERATOR PARSER
 # =====================================================================
 
+class DerivativeError(ValueError):
+    """Raised for input the engine can't differentiate (shown in the GUI)."""
+
+
+FUNCTIONS = {
+    "sin": dsin, "cos": dcos, "tan": dtan,
+    "cosec": dcosec, "sec": dsec, "cot": dcot,
+    "arcsin": darcsin, "arccos": darccos, "arctan": darctan,
+    "ln": dln, "exp": dexp,
+}
+CONSTANTS = {"e", "pi"}
+
+
+def check_brackets(expr):
+    depth = 0
+    for ch in expr:
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth < 0:
+                raise DerivativeError("Unmatched ')' in expression.")
+    if depth != 0:
+        raise DerivativeError("Unmatched '(' in expression.")
+
+
+def strip_outer_brackets(expr):
+    """Remove brackets that wrap the whole expression, e.g. '((x+1))' -> 'x+1'."""
+    while expr.startswith('(') and expr.endswith(')'):
+        depth = 0
+        for idx, ch in enumerate(expr):
+            if ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+                if depth == 0 and idx != len(expr) - 1:
+                    return expr  # first '(' closes early, as in '(x)*(x)'
+        expr = expr[1:-1].strip()
+    return expr
+
+
+def is_binary(expr, idx):
+    """True if the +/- at idx is a binary operator (not a sign such as '-x' or 'x^-2')."""
+    j = idx - 1
+    while j >= 0 and expr[j] == ' ':
+        j -= 1
+    return j >= 0 and expr[j] not in '+-*/^('
+
+
 def find_top_level_operator(expr):
-    bracket_count = 0
-    lowest_priority_op = None
-    lowest_priority_idx = -1
-    
-    for idx, char in enumerate(expr):
-        if char == '(':
-            bracket_count += 1
-        elif char == ')':
-            bracket_count -= 1
-        elif bracket_count == 0:
-            if char in ('+', '-'):
-                return char, idx
-            elif char in ('*', '/') and lowest_priority_op not in ('+', '-'):
-                lowest_priority_op = char
-                lowest_priority_idx = idx
-                
-    return lowest_priority_op, lowest_priority_idx
+    """
+    Return (op, index) of the operator to split on, or (None, -1).
+
+    + and - bind loosest, then * and /. Within the same level we split on the
+    LAST occurrence so that 'a - b + c' is read as '(a - b) + c'. The old
+    version split on the first '+'/'-', which made 'x - x + x' mean
+    'x - (x + x)'.
+    """
+    depth = 0
+    last_add = last_mul = (None, -1)
+    for idx, ch in enumerate(expr):
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        elif depth == 0:
+            if ch in '+-' and is_binary(expr, idx):
+                last_add = (ch, idx)
+            elif ch in '*/':
+                last_mul = (ch, idx)
+    return last_add if last_add[0] else last_mul
+
+
+def find_top_level_power(expr):
+    """Index of the first top-level '^' (powers are right-associative), or -1."""
+    depth = 0
+    for idx, ch in enumerate(expr):
+        if ch == '(':
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+        elif ch == '^' and depth == 0:
+            return idx
+    return -1
+
+
+def is_constant(expr):
+    """An expression with no x in it differentiates to 0."""
+    return 'x' not in expr.replace('exp', '')
+
+
+def wrap(s):
+    """Bracket s unless it is a single simple token."""
+    s = s.strip()
+    if s.replace('.', '', 1).isdigit() or s.isalpha():
+        return s
+    if s.startswith('(') and strip_outer_brackets(s) != s:
+        return s  # already fully bracketed
+    return f"({s})"
+
+
+def fmt_number(value):
+    return str(int(value)) if float(value).is_integer() else str(value)
 
 
 # =====================================================================
@@ -85,96 +170,113 @@ def find_top_level_operator(expr):
 # =====================================================================
 
 def d(expr):
-    expr = expr.strip()
-    
+    expr = strip_outer_brackets(expr.strip())
+    if not expr:
+        raise DerivativeError("Missing term, e.g. a dangling operator.")
+
+    # Sums, differences, products and quotients
     op, idx = find_top_level_operator(expr)
-    
     if op is not None:
         left = expr[:idx].strip()
-        right = expr[idx+1:].strip()
-        
+        right = expr[idx + 1:].strip()
+        if not left or not right:
+            raise DerivativeError(f"Operator '{op}' is missing an operand.")
+        d_left, d_right = d(left), d(right)
+
         if op == '+':
-            d_left = d(left)
-            d_right = d(right)
             if d_left == "0": return d_right
             if d_right == "0": return d_left
             return f"{d_left} + {d_right}"
-            
-        elif op == '-':
-            d_left = d(left)
-            d_right = d(right)
-            if d_left == "0": return f"-({d_right})"
+
+        if op == '-':
             if d_right == "0": return d_left
-            return f"{d_left} - {d_right}"
-            
-        elif op == '*':
-            d_left = d(left)
-            d_right = d(right)
-            term1 = f"({d_left}) * ({right})" if d_left != "0" else "0"
-            term2 = f"({left}) * ({d_right})" if d_right != "0" else "0"
+            if d_left == "0": return f"-{wrap(d_right)}"
+            return f"{d_left} - {wrap(d_right)}"
+
+        if op == '*':
+            term1 = f"{wrap(d_left)} * {wrap(right)}" if d_left != "0" else "0"
+            term2 = f"{wrap(left)} * {wrap(d_right)}" if d_right != "0" else "0"
             if term1 == "0": return term2
             if term2 == "0": return term1
             return f"{term1} + {term2}"
-            
-        elif op == '/':
-            d_left = d(left)
-            d_right = d(right)
-            term1 = f"({d_left}) * ({right})" if d_left != "0" else "0"
-            term2 = f"({left}) * ({d_right})" if d_right != "0" else "0"
-            numerator = f"{term1} - {term2}" if term2 != "0" else term1
-            return f"({numerator}) / ({right})^2"
 
-    if expr.startswith('(') and expr.endswith(')'):
-        if find_top_level_operator(expr[1:-1])[0] is None:
-            return d(expr[1:-1])
+        if op == '/':
+            if d_right == "0":                      # (f / c)' = f' / c
+                return "0" if d_left == "0" else f"{wrap(d_left)} / {wrap(right)}"
+            term1 = f"{wrap(d_left)} * {wrap(right)}" if d_left != "0" else "0"
+            term2 = f"{wrap(left)} * {wrap(d_right)}"
+            numerator = f"-{term2}" if term1 == "0" else f"{term1} - {term2}"
+            return f"({numerator}) / {wrap(right)}^2"
 
-    if '(' not in expr or ')' not in expr:
-        if expr == 'x':
-            return "1"
-        elif 'x' in expr and '^' in expr:
-            return dpow(expr)
-        else:
-            return const(expr)
-            
-    i = expr.index('(')
-    j = expr.rindex(')')
-    
-    outer_func_name = expr[:i].strip()
-    inner_expr = expr[i+1:j].strip()
-    
-    if outer_func_name == "sin": 
-        outer_der = dsin(inner_expr)
-    elif outer_func_name == "cos": 
-        outer_der = dcos(inner_expr)
-    elif outer_func_name == "tan": 
-        outer_der = dtan(inner_expr)
-    elif outer_func_name == "cosec": 
-        outer_der = dcosec(inner_expr)
-    elif outer_func_name == "sec": 
-        outer_der = dsec(inner_expr)
-    elif outer_func_name == "cot": 
-        outer_der = dcot(inner_expr)
-    elif outer_func_name == "arcsin": 
-        outer_der = darcsin(inner_expr)
-    elif outer_func_name == "arccos": 
-        outer_der = darccos(inner_expr)
-    elif outer_func_name == "arctan": 
-        outer_der = darctan(inner_expr)
-    elif outer_func_name == "ln": 
-        outer_der = dln(inner_expr)
-    elif outer_func_name in ("exp", "e^"): 
-        outer_der = dexp(inner_expr)
-    else:
+    # Leading sign: -f
+    if expr[0] in '+-':
+        inner = d(expr[1:])
+        if expr[0] == '+' or inner == "0":
+            return inner
+        return f"-{wrap(inner)}"
+
+    # Powers: f^g
+    p = find_top_level_power(expr)
+    if p != -1:
+        base, exponent = expr[:p].strip(), expr[p + 1:].strip()
+        if not base or not exponent:
+            raise DerivativeError("'^' is missing a base or an exponent.")
+        if is_constant(exponent):
+            if is_constant(base):
+                return "0"
+            d_base = d(base)
+            try:                                    # numeric exponent: tidy output
+                n = float(eval(exponent, {"__builtins__": {}}, {}))
+                coeff, new_exp = fmt_number(n), fmt_number(n - 1)
+            except Exception:
+                coeff, new_exp = wrap(exponent), f"{wrap(exponent)} - 1"
+            if new_exp == "0":
+                power_part = coeff
+            elif new_exp == "1":
+                power_part = f"{coeff} * {wrap(base)}"
+            else:
+                power_part = f"{coeff} * {wrap(base)}^({new_exp})"
+            return power_part if d_base == "1" else f"{power_part} * {wrap(d_base)}"
+        if is_constant(base):                       # (a^g)' = a^g * ln(a) * g'
+            d_exp = d(exponent)
+            log_part = "" if base == "e" else f" * ln({base})"
+            chain = "" if d_exp == "1" else f" * {wrap(d_exp)}"
+            return f"{wrap(base)}^{wrap(exponent)}{log_part}{chain}"
+        # (f^g)' = f^g * (g' ln f + g f'/f)
+        return (f"{wrap(base)}^{wrap(exponent)} * ({wrap(d(exponent))} * ln({base})"
+                f" + {wrap(exponent)} * {wrap(d(base))} / {wrap(base)})")
+
+    # Function calls: name(inner)
+    if '(' in expr:
+        i = expr.index('(')
+        if not expr.endswith(')'):
+            raise DerivativeError(f"Can't read '{expr}'. Use '*' between terms.")
+        name, inner = expr[:i].strip(), expr[i + 1:-1].strip()
+        if name not in FUNCTIONS:
+            raise DerivativeError(
+                f"Unknown function '{name}'. Use '*' for multiplication, e.g. 2*(x+1)."
+                if name else f"Can't read '{expr}'."
+            )
+        outer_der = FUNCTIONS[name](inner)
+        inner_der = d(inner)
+        if inner_der == "0":
+            return "0"
+        if inner_der == "1":
+            return outer_der
+        return f"{outer_der} * {wrap(inner_der)}"
+
+    # Atoms
+    if expr == 'x':
         return "1"
-
-    inner_der = d(inner_expr)
-    
-    if inner_der == "1":
-        return outer_der
-    elif inner_der == "0":
+    if expr in CONSTANTS:
         return "0"
-        
-    return f"{outer_der} * ({inner_der})"
+    try:
+        float(expr)
+        return "0"
+    except ValueError:
+        raise DerivativeError(
+            f"Can't read '{expr}'. Write products with '*', e.g. 3*x instead of 3x."
+        )
 
 
 # =====================================================================
@@ -206,7 +308,7 @@ class DerivativeApp:
         
         # 2. Button Configurations
         buttons = [
-            Block := ('+', ' + ', 0), ('-', ' - ', 0), ('*', ' * ', 0), ('/', ' / ', 0),
+            ('+', ' + ', 0), ('-', ' - ', 0), ('*', ' * ', 0), ('/', ' / ', 0),
             ('(', '()', 1), ('x', 'x', 0),    ('^', '^', 0),    ('Clear', 'CLEAR', 0),
             ('sin', 'sin()', 1),   ('cos', 'cos()', 1),   ('tan', 'tan()', 1),   ('ln', 'ln()', 1),
             ('arcsin', 'arcsin()', 1), ('arccos', 'arccos()', 1), ('arctan', 'arctan()', 1), ('exp', 'exp()', 1)
@@ -269,14 +371,17 @@ class DerivativeApp:
             return
             
         try:
+            check_brackets(expression)
             derivative_output = d(expression)
             self.result_var.set(derivative_output)
             
             # Auto-scroll the entry window to the very beginning so the user sees the start of long formulas
             self.result_entry.xview_moveto(0)
             
-        except Exception as e:
-            self.result_var.set("Error parsing math context. Check your brackets!")
+        except DerivativeError as e:
+            self.result_var.set(f"Error: {e}")
+        except (RecursionError, ZeroDivisionError):
+            self.result_var.set("Error: expression is too deeply nested or invalid.")
 
 
 # =====================================================================
