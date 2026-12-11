@@ -1,9 +1,5 @@
 # Derivative_Calculator
 This is a project in which you enter an expression in the given format and we the program finds the derivative of the given expression.
-Here is the markdown documentation generated for your program, tailored in an engaging, professional, and highly humanized format. You can copy it directly into your project repository.
-
-***
-
 # 🧮 Symbolic Derivative Finder
 
 A clean, elegant desktop application built in Python using **Tkinter** that computes the exact symbolic derivative of mathematical functions in real-time. 
@@ -28,10 +24,10 @@ The app can differentiate combinations of the following terms using standard mat
 
 | Category | Supported Functions |
 | :--- | :--- |
-| **Algebraic** | Powers (`x^n`), Addition (`+`), Subtraction (`-`), Multiplication (`*`), Division (`/`) |
+| **Algebraic** | Powers (`x^n`, `(x+1)^2`, `x^(1/2)`, `x^x`), Addition (`+`), Subtraction (`-`), Multiplication (`*`), Division (`/`) |
 | **Trigonometric** | `sin(x)`, `cos(x)`, `tan(x)`, `cosec(x)`, `sec(x)`, `cot(x)` |
 | **Inverse Trig** | `arcsin(x)`, `arccos(x)`, `arctan(x)` |
-| **Exponential & Logarithmic** | Natural Log (`ln(x)`), Exponential (`exp(x)` or `e^(x)`) |
+| **Exponential & Logarithmic** | Natural Log (`ln(x)`), Exponential (`exp(x)`, `e^x`, `2^x`) |
 
 ---
 
@@ -43,5 +39,32 @@ You only need **Python 3.x** installed. The application uses `tkinter`, which co
 
 ### Running the App
 
-1. Copy the code into a Python file, for example, `derivative_finder.py`.
-2. Open your terminal or command prompt, navigate to the file directory, and run:
+```bash
+python derivatives.py
+```
+
+Type an expression (or use the buttons) and press **Calculate Derivative**.
+
+### Input rules
+
+- Write multiplication explicitly: `3*x`, not `3x`.
+- Powers of functions need no extra brackets: `sin(x)^2` and `(x+1)^3` both work.
+- Constants `e` and `pi` are recognised.
+- Errors say what went wrong, for example an unmatched bracket or an unknown function name, instead of returning a wrong answer.
+
+### Examples
+
+| Input | Derivative |
+| :--- | :--- |
+| `x^3 - 2*x + 1` | `3 * x^(2) - (2 * 1)` |
+| `sin(x)^2` | `2 * (sin(x)) * (cos(x))` |
+| `x/(x+1)` | `(1 * (x+1) - x * 1) / (x+1)^2` |
+| `2^x` | `2^x * ln(2)` |
+
+## ✅ Tests
+
+`test_derivatives.py` checks the engine's output against a numerical derivative for a few dozen expressions:
+
+```bash
+python test_derivatives.py
+```
